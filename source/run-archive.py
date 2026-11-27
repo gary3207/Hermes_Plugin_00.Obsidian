@@ -25,10 +25,14 @@ def main(argv=None):
     runtime.mkdir(parents=True, exist_ok=True)
     source = Path(cfg.get('source') or Path(__file__).resolve().parent)
     env = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1', 'HERMES_HOME': cfg['base_home']}
-    with (runtime / 'last-task.json').open('w', encoding='utf-8') as out, \
+    # Write to a side file and publish atomically so readers never see a partial result.
+    pending = runtime / 'last-task.json.running'
+    with pending.open('w', encoding='utf-8') as out, \
             (runtime / 'last-task.stderr.log').open('w', encoding='utf-8') as err:
-        return subprocess.call([python, str(source / 'archive.py'), '--config', str(config_path)],
+        code = subprocess.call([python, str(source / 'archive.py'), '--config', str(config_path)],
                                cwd=source, env=env, stdout=out, stderr=err)
+    os.replace(pending, runtime / 'last-task.json')
+    return code
 
 
 if __name__ == '__main__':

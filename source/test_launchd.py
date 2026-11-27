@@ -156,6 +156,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(output['home'], str(work / 'fake home'))
             self.assertEqual(output['args'], ['--config', str(config)])
             self.assertEqual(runtime.joinpath('last-task.stderr.log').read_text().strip(), 'diag')
+            self.assertFalse(runtime.joinpath('last-task.json.running').exists())
 
 
 if __name__ == '__main__':

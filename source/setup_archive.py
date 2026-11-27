@@ -340,7 +340,11 @@ def status(*, home=None, schedule=True):
     result = {'status': 'installed', 'config_path': str(runtime / 'config.json'),
               'config': {key: cfg.get(key) for key in ('base_home', 'vault_path', 'archive_folder',
                          'archive_root', 'runtime', 'source', 'python_executable')}}
-    output = read_json(runtime / 'last-task.json')
+    try:
+        output = read_json(runtime / 'last-task.json')
+    except ValueError:  # legacy runners write in place; a run may be in progress
+        output = None
+        result['collection_in_progress'] = True
     result['last_collection_errors'] = len(output.get('errors', [])) if output else None
     if schedule:
         result['scheduler'] = scheduled('Status', Path(cfg['source']), runtime / 'config.json',

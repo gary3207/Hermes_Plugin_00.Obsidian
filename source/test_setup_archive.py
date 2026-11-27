@@ -366,6 +366,13 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn('NEVER_PRINT_THIS', json.dumps(report))
         self.assertEqual(report['config_path'], str(runtime / 'config.json'))
 
+    def test_status_tolerates_collection_in_progress(self):
+        self.install()
+        (self.home / 'archive-obsidian/last-task.json').write_text('')
+        report = self.installer.status(home=self.home, schedule=False)
+        self.assertTrue(report['collection_in_progress'])
+        self.assertIsNone(report['last_collection_errors'])
+
     def test_legacy_uninstall_uses_source_config_and_preserves_notes(self):
         cfg = self.install()
         (self.home / 'archive-obsidian/config.json').unlink()
