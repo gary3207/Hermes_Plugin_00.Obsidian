@@ -1,4 +1,8 @@
-"""Standalone Windows archive setup. Only Vault and relative folder are required."""
+"""Standalone archive setup for Windows (Task Scheduler) and macOS (launchd).
+
+Only Vault and relative folder are required; the scheduler is detected from the OS
+unless --scheduler is given.
+"""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -14,7 +18,29 @@ import traceback
 PLUGIN = 'hermes-archive-context'
 PAYLOAD = ('archive.py', 'setup_archive.py', '__init__.py', 'plugin.yaml',
            'run-archive-hidden.pyw', 'run-archive.ps1', 'register-task.ps1',
+           'run-archive.py', 'scheduler_launchd.py',
            'archive-profile/__init__.py', 'archive-profile/plugin.yaml', 'archive-profile/SKILL.md')
+
+
+SCHEDULERS = ('windows', 'launchd')
+
+
+def detect_scheduler(platform=None):
+    """Map the running OS to its native per-user scheduler."""
+    platform = platform or sys.platform
+    if platform.startswith('win'):
+        return 'windows'
+    if platform == 'darwin':
+        return 'launchd'
+    raise OSError(f'No supported scheduler for {platform}; use --no-schedule')
+
+
+def resolve_scheduler(requested=None, platform=None):
+    if requested in (None, '', 'auto'):
+        return detect_scheduler(platform)
+    if requested not in SCHEDULERS:
+        raise ValueError(f'Unknown scheduler: {requested}')
+    return requested
 
 
 def default_home():
@@ -22,8 +48,11 @@ def default_home():
         from hermes_constants import get_hermes_home
         return Path(get_hermes_home()).resolve()
     except ImportError:
-        return Path(os.environ.get('HERMES_HOME') or
-                    str(Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'hermes')).resolve()
+        if os.environ.get('HERMES_HOME'):
+            return Path(os.environ['HERMES_HOME']).resolve()
+        if os.name == 'nt':
+            return (Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'hermes').resolve()
+        return (Path.home() / '.hermes').resolve()
 
 
 def read_json(path):
@@ -54,12 +83,17 @@ def digest(data):
 
 def launcher():
     found = shutil.which('hermes')
-    candidates = ([Path(found).with_suffix('.exe'), Path(found)] if found else [])
-    candidates += [Path.home() / '.hermes/bin/hermes.exe']
+    if os.name == 'nt':
+        candidates = ([Path(found).with_suffix('.exe'), Path(found)] if found else [])
+        candidates += [Path.home() / '.hermes/bin/hermes.exe']
+    else:
+        candidates = ([Path(found)] if found else [])
+        candidates += [Path.home() / '.local/bin/hermes', Path.home() / '.hermes/bin/hermes']
     for candidate in candidates:
         if not candidate.is_file():
             continue
-        candidate = candidate.resolve()
+        # POSIX: keep the user-facing wrapper path (stable across Hermes updates), not its target.
+        candidate = candidate.resolve() if os.name == 'nt' else candidate.absolute()
         try:
             result = subprocess.run([str(candidate), '--version'], capture_output=True, text=True,
                                     encoding='utf-8', errors='replace', timeout=30,
@@ -139,8 +173,9 @@ def installation_state(cfg, source):
 
 
 def setup(vault, folder, *, home=None, source=None, replace_managed=False,
-          schedule=True, collect=True, cli=None):
+          schedule=True, collect=True, cli=None, scheduler=None):
     home = Path(home or default_home()).resolve()
+    kind = resolve_scheduler(scheduler) if schedule else None
     if not (home / 'config.yaml').is_file():
         raise FileNotFoundError('Initialize Hermes configuration before archive setup')
     source = Path(source or Path(__file__).resolve().parent).resolve()
@@ -170,9 +205,11 @@ def setup(vault, folder, *, home=None, source=None, replace_managed=False,
     cfg = dict(base_home=str(home), vault_path=str(vault), archive_folder=folder,
                archive_root=str(root), runtime=str(runtime), source=str(target),
                hermes_command=command, python_executable=sys.executable, bootstrap_profiles=True)
+    if kind:
+        cfg['scheduler'] = kind
     payload = {name: (source / name).read_bytes() for name in PAYLOAD}
     if schedule:
-        scheduled('Pause', source, runtime / 'config.json')
+        scheduled('Pause', source, runtime / 'config.json', kind=kind)
     # Read after quiescence: an in-flight collector may have just updated ownership.
     state = installation_state(cfg, source)
     boot = state.setdefault('bootstrap', {})
@@ -249,13 +286,22 @@ def setup(vault, folder, *, home=None, source=None, replace_managed=False,
     if collect:
         collect_once(cfg)
     if schedule:
-        scheduled('Register', target, runtime / 'config.json', no_start=not collect)
+        scheduled('Register', target, runtime / 'config.json', no_start=not collect, kind=kind)
     return cfg
 
 
-def scheduled(mode, source, config, *, no_start=False):
+def scheduled(mode, source, config, *, no_start=False, kind=None):
+    if kind is None:
+        kind = read_json(Path(config)).get('scheduler') if Path(config).is_file() else None
+        kind = resolve_scheduler(kind)
+    if kind == 'launchd':
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('_archive_launchd', Path(source) / 'scheduler_launchd.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.scheduled(mode, source, config, no_start=no_start)
     if os.name != 'nt':
-        raise OSError('Windows scheduler is required (or use --no-schedule)')
+        raise OSError('Windows scheduler requires Windows (or use --no-schedule)')
     powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     args = [str(powershell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
             '-File', str(Path(source) / 'register-task.ps1'), '-Mode', mode,
@@ -297,7 +343,8 @@ def status(*, home=None, schedule=True):
     output = read_json(runtime / 'last-task.json')
     result['last_collection_errors'] = len(output.get('errors', [])) if output else None
     if schedule:
-        result['scheduler'] = scheduled('Status', Path(cfg['source']), runtime / 'config.json')
+        result['scheduler'] = scheduled('Status', Path(cfg['source']), runtime / 'config.json',
+                                        kind=resolve_scheduler(cfg.get('scheduler')))
     return result
 
 
@@ -332,6 +379,8 @@ def main(argv=None):
     parser.add_argument('--replace-managed', action='store_true')
     parser.add_argument('--no-schedule', action='store_true')
     parser.add_argument('--no-collect', action='store_true')
+    parser.add_argument('--scheduler', choices=('auto',) + SCHEDULERS, default='auto',
+                        help='auto detects the OS: Windows Task Scheduler or macOS launchd')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--status', action='store_true')
     modes.add_argument('--uninstall', action='store_true')
@@ -347,7 +396,8 @@ def main(argv=None):
             result = uninstall(home=home, schedule=not args.no_schedule)
         else:
             result = setup(args.vault, args.folder, home=home, replace_managed=args.replace_managed,
-                           schedule=not args.no_schedule, collect=not args.no_collect)
+                           schedule=not args.no_schedule, collect=not args.no_collect,
+                           scheduler=args.scheduler)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:
@@ -383,7 +433,7 @@ def uninstall(*, home=None, source=None, cli=None, schedule=True):
                                       profile_home / 'skills/note-taking/hermes-archive-records/SKILL.md'])
     cli = cli or cli_runner(launcher())
     if schedule:
-        scheduled('Remove', source, config_path)
+        scheduled('Remove', source, config_path, kind=resolve_scheduler(cfg.get('scheduler')))
     for profile, record in boot.items():
         profile_home = home if profile == 'default' else home / 'profiles' / profile
         if not profile_home.is_dir():

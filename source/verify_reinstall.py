@@ -104,7 +104,9 @@ def verify(bundle, repo=None, sha=None):
         assert len(recovered["sessions"]) == 1 and len(recovered["projects"]) == 1
         assert hashlib.sha256(human.read_bytes()).hexdigest() == human_hash
         assert all(hashlib.sha256((archive / p).read_bytes()).hexdigest() == hash_value for p, hash_value in conversations.items())
-        assert "reinstall-synthetic" in (archive / "00_Home.md").read_text(encoding="utf-8")
+        # Home lists readable session titles (not IDs); the ledger keeps the session identity.
+        assert any("reinstall-synthetic" in key for key in recovered["sessions"])
+        assert "합성 검사" in (archive / "00_Home.md").read_text(encoding="utf-8")
         mapping = (archive / "60_Operations/20_Project-Map.md").read_text(encoding="utf-8")
         assert "synthetic-project" in mapping
         assert not (second / "state.db").exists(), "Reinstall check must not rely on an original session DB"

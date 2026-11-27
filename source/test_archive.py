@@ -75,7 +75,17 @@ class ArchiveCheck(unittest.TestCase):
     def tearDown(self):
         for alias in reversed(getattr(self, "directory_links", [])):
             os.rmdir(alias) if os.name == "nt" else alias.unlink()
-        self.tmp.cleanup()
+        # A real Hermes CLI call may leave a short-lived background writer under the
+        # disposable home (seen on macOS: home/installs/...); retry instead of failing.
+        import time
+        for attempt in range(40):
+            try:
+                self.tmp.cleanup()
+                break
+            except OSError:
+                if attempt == 39:
+                    raise
+                time.sleep(0.5)
 
     def test_readable_paths_nest_subagents_and_retire_moved_files(self):
         archive = load_archive()

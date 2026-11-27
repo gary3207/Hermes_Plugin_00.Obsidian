@@ -55,6 +55,8 @@ class PluginCheck(unittest.TestCase):
             self.assertIn("의미 있는 전환", text)
             self.assertIn("새 승인 게이트", text)
             self.assertEqual((SOURCE / "__init__.py").read_bytes(), (SOURCE / "archive-profile/__init__.py").read_bytes())
+            # The collector re-provisions the default profile from archive-profile/; drift fails collection.
+            self.assertEqual((SOURCE / "plugin.yaml").read_bytes(), (SOURCE / "archive-profile/plugin.yaml").read_bytes())
             self.assertLessEqual(len(text), ctx.prompts[0][1]["max_chars"])
             self.assertEqual(ctx.skills[0][0], "hermes-archive-records")
             self.assertEqual(ctx.commands[0]["name"], "obsidian-archive")

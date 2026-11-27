@@ -1,24 +1,26 @@
-"""Run the real scheduled task and check for console-window flashes."""
-import ctypes
-from ctypes import wintypes
+"""Windows only: run the real scheduled task and check for console-window flashes."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
 
-USER32 = ctypes.WinDLL('user32', use_last_error=True)
-CALLBACK = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-USER32.IsWindowVisible.argtypes = [wintypes.HWND]
-USER32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-USER32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-USER32.EnumWindows.argtypes = [CALLBACK, wintypes.LPARAM]
+if os.name == 'nt':
+    import ctypes
+    from ctypes import wintypes
+    USER32 = ctypes.WinDLL('user32', use_last_error=True)
+    CALLBACK = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    USER32.IsWindowVisible.argtypes = [wintypes.HWND]
+    USER32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    USER32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    USER32.EnumWindows.argtypes = [CALLBACK, wintypes.LPARAM]
 
 
 def consoles():
     found = set()
-    @CALLBACK
+    @CALLBACK  # noqa: F821 - Windows only
     def visit(hwnd, _):
         name = ctypes.create_unicode_buffer(256)
         USER32.GetClassNameW(hwnd, name, len(name))
@@ -50,6 +52,7 @@ def runtime_config():
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows Task Scheduler checks')
 class RunnerTests(unittest.TestCase):
     def test_hidden_runner_forwards_absolute_config_and_exit_code(self):
         root = Path(__file__).resolve().parent

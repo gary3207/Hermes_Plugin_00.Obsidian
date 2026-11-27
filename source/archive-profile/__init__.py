@@ -25,7 +25,7 @@ Vault 내 기록 폴더: {archive_folder}
 자동 생성 파일(generated: true)은 수정하지 않는다. 요구사항·결정·현재상태·검증노트는
 사용자가 작성한 내용을 읽고 보존하며 필요한 부분만 갱신한다. 비밀정보·내부 추론은 기록하지 않는다.
 산출물은 실제 프로젝트 루트, 유지할 코드·테스트·중간 파일은 source/ 아래에 둔다.
-Vault 원본은 중앙 수집기가 5분 간격으로 수집한다. Agent가 매번 전체 대화를 복사하지 않는다.
+Vault 원본은 중앙 수집기(Windows 예약 작업 또는 macOS launchd)가 5분 간격으로 수집한다. Agent가 매번 전체 대화를 복사하지 않는다.
 """
 
 
@@ -38,6 +38,8 @@ def setup_cli(parser):
     setup.add_argument("--replace-managed", action="store_true", help="Back up and replace modified archive-managed code")
     setup.add_argument("--no-schedule", action="store_true")
     setup.add_argument("--no-collect", action="store_true")
+    setup.add_argument("--scheduler", choices=("auto", "windows", "launchd"), default="auto",
+                       help="auto detects the OS: Windows Task Scheduler or macOS launchd")
     for action in ("status", "uninstall"):
         child = subs.add_parser(action, help="Inspect archive" if action == "status" else "Stop automation; preserve Vault and history")
         child.add_argument("--home")
@@ -58,6 +60,7 @@ def handle_cli(args):
         for flag in ("replace_managed", "no_schedule", "no_collect"):
             if getattr(args, flag, False):
                 command.append("--" + flag.replace("_", "-"))
+        command += ["--scheduler", getattr(args, "scheduler", None) or "auto"]
     else:
         command.append("--" + action)
     home = args.home or settings.get("base_home")

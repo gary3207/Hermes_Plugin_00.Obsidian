@@ -1,6 +1,6 @@
 # Hermes_Plugin_Obsidian
 
-Hermes의 로컬 프로젝트·Group Chat·Profile 작업 기록을 Obsidian Vault에 저장하고, 새 작업에서 요구사항·현재 상태·검증된 교훈을 다시 참고하도록 연결하는 **Windows용 플러그인 + Skill 패키지**입니다.
+Hermes의 로컬 프로젝트·Group Chat·Profile 작업 기록을 Obsidian Vault에 저장하고, 새 작업에서 요구사항·현재 상태·검증된 교훈을 다시 참고하도록 연결하는 **Windows·macOS 공용 플러그인 + Skill 패키지**입니다. 설치 시 OS를 자동 감지하여 Windows는 작업 스케줄러, macOS는 launchd로 자동 수집을 등록합니다.
 
 Hermes Core/Desktop/Gateway를 수정하지 않습니다. Obsidian 앱용 플러그인도 필요하지 않습니다. 기존 Hermes의 Markdown exporter/redactor와 Python 표준 라이브러리를 사용하며, 수집에 LLM/API 호출은 없습니다. Dataview는 선택 사항입니다.
 
@@ -16,17 +16,26 @@ hermes plugins install gary3207/Hermes_Plugin_00.Obsidian/source --enable
 이후 사용자가 지정할 값은 **Obsidian Vault 경로와 Vault 안의 기록 폴더** 두 개입니다.
 
 ```bash
+# Windows
 hermes obsidian-archive setup --vault "D:/Obsidian/Oracle" --folder "Hermes"
+# macOS
+hermes obsidian-archive setup --vault "$HOME/Documents/Obsidian/MyVault" --folder "Hermes"
 # 중첩 폴더도 가능:
 hermes obsidian-archive setup --vault "D:/Obsidian/Oracle" --folder "AI/Work"
 ```
+
+OS는 자동 감지됩니다(`--scheduler auto`, 기본값). 감지를 무시하려면 `--scheduler windows` 또는 `--scheduler launchd`를 지정하고, 자동 수집 없이 설치하려면 `--no-schedule`을 사용합니다. Linux는 자동 스케줄러가 없으므로 `--no-schedule`이 필요합니다.
 
 두 예시는 서로 다른 신규 구성 예시입니다. 이미 설치한 구성의 저장 위치를 바꾸는 명령으로 연속 실행하지 마세요. 설정한 기록 폴더의 `00_Home.md`를 Obsidian에서 열면 됩니다.
 
 - Vault는 먼저 존재해야 합니다. 폴더는 Vault 내부의 상대경로여야 합니다.
 - Hermes 홈/현재 설치 경로/Python/런처를 탐색하여 비밀정보가 없는 로컬 설정을 만듭니다.
 - 표준 Profile에 참조 안내와 Skill을 배포하고, 이후 생성된 표준 Profile은 다음 수집에서 발견합니다.
-- Windows 예약 작업 `Hermes-Obsidian-Archive`를 5분 간격·로그인 시 실행하도록 구성합니다. 로그아웃/PC 종료 중에는 수집하지 않습니다.
+- 5분 간격·로그인 시 자동 수집을 구성합니다. 로그아웃/PC 종료 중에는 수집하지 않습니다.
+  - **Windows**: 예약 작업 `Hermes-Obsidian-Archive` (`register-task.ps1`, 창 없는 `pythonw.exe` 실행)
+  - **macOS**: 사용자 LaunchAgent `~/Library/LaunchAgents/com.hermes.obsidian-archive.plist` (`scheduler_launchd.py` → `run-archive.py`). 상태 확인: `launchctl print gui/$(id -u)/com.hermes.obsidian-archive`
+- 자동 수집은 설치 시점의 Hermes Python 경로로 실행됩니다. Hermes 업데이트로 Python 경로가 바뀌면 같은 `setup` 명령을 다시 실행하세요(멱등).
+- macOS에서 Vault가 OneDrive/iCloud 등 `~/Library/CloudStorage` 아래에 있으면, 처음 한 번 파일 접근 허용 창이 뜰 수 있습니다.
 - 설정 이후 **새 세션**에서 안내가 적용됩니다. 현재 대화의 프롬프트를 소급 변경하지 않습니다. 필요한 경우 안전한 시점에 Hermes를 재시작하세요.
 - 기존 파일이나 예약 작업이 다른 소유자의 것으로 판단되면 덮어쓰지 않고 오류를 반환합니다.
 
@@ -70,7 +79,7 @@ hermes obsidian-archive status
 hermes obsidian-archive uninstall
 ```
 
-제거 명령은 소유한 예약 작업을 중단/제거하고 안내 플러그인을 비활성화합니다. **Vault·기록·개인 로컬 상태·백업은 삭제하지 않습니다.** 코드 파일까지 삭제하려면 상태를 확인한 뒤 Hermes의 일반 플러그인 제거 기능을 별도로 사용하세요.
+제거 명령은 소유한 예약 작업(Windows) 또는 LaunchAgent(macOS)를 중단/제거하고 안내 플러그인을 비활성화합니다. **Vault·기록·개인 로컬 상태·백업은 삭제하지 않습니다.** 코드 파일까지 삭제하려면 상태를 확인한 뒤 Hermes의 일반 플러그인 제거 기능을 별도로 사용하세요.
 
 수집 상태는 기록 폴더의 `60_Operations/00_Archive-Health.md`에서 마지막 수집 시간과 오류를 확인합니다. 로컬 설정/로그는 기본 Hermes 홈의 `archive-obsidian/`에 있습니다. 수동 실행 시 해당 폴더의 `config.json`과 `source` 값을 사용하세요.
 
@@ -104,7 +113,7 @@ hermes plugins validate source --json
 hermes plugins doctor source --ci
 ```
 
-유닛 테스트는 실제 예약 작업을 등록하거나 실행하지 않습니다. 실제 예약 작업을 실행하는 **운영 검증**은 `python source/test_archive_task.py --live`이며, 적용 권한이 있는 환경에서만 실행하세요. `--home`, `--no-schedule`, `--no-collect`는 격리된 설치 점검에 사용할 수 있습니다.
+유닛 테스트는 실제 예약 작업/LaunchAgent를 등록하거나 실행하지 않습니다(macOS 테스트는 가짜 `launchctl`과 임시 LaunchAgents 폴더 사용, Windows 전용 테스트는 macOS에서 건너뜀). Windows 예약 작업을 실제로 실행하는 **운영 검증**은 `python source/test_archive_task.py --live`이며, 적용 권한이 있는 환경에서만 실행하세요. `--home`, `--no-schedule`, `--no-collect`는 격리된 설치 점검에 사용할 수 있습니다.
 
 `verify_reinstall.py`는 실제 Hermes CLI와 가상 대화 한 건을 사용해 최초 수집 → Hermes 홈 삭제 → 새 홈 설치 → 기존 기록 재연결 → Vault를 보존하는 제거를 검증합니다. 원격 설치를 확인하려면 `--bundle` 대신 `--repo gary3207/Hermes_Plugin_00.Obsidian/source --ref <40자리-커밋-SHA>`를 사용합니다. 실제 사용자 기록이나 예약 작업은 변경하지 않습니다.
 
@@ -116,6 +125,6 @@ hermes plugins doctor source --ci
 - 자동 마스킹이 모든 개인정보/업무 기밀을 제거한다는 보장은 없습니다. Vault의 공유·백업 권한을 점검하세요.
 - ledger에도 기록 제목·경로·마스킹된 실패 메타데이터가 있을 수 있습니다. **Vault와 ledger는 개인 데이터이며 Git 배포 대상이 아닙니다.**
 - 다른 PC/원격 Gateway/표준 위치 밖 Hermes 홈, 삭제된 원본 DB의 미수집 기록은 기본 수집 대상이 아닙니다.
-- 현재 배포 대상은 Windows입니다. Linux/macOS 자동 스케줄러는 제공하지 않습니다.
+- 배포 대상은 Windows와 macOS입니다. Linux 자동 스케줄러는 제공하지 않습니다(`--no-schedule`로 설치 후 수동/cron 실행).
 
 공식 Hermes 플러그인 안내: https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins

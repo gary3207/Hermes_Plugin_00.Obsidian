@@ -12,7 +12,8 @@ SOURCE = Path(__file__).resolve().parent
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
-        scratch = Path(os.environ['LOCALAPPDATA']) / 'hermes/cache/scratch'
+        base = Path(os.environ['LOCALAPPDATA']) / 'hermes' if os.name == 'nt' else Path.home() / '.hermes'
+        scratch = base / 'cache/scratch'
         scratch.mkdir(parents=True, exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(self.temp.cleanup)
@@ -65,6 +66,20 @@ class InstallerTests(unittest.TestCase):
         if args[:2] == ('plugins', 'list'):
             return json.dumps([{'name': 'hermes-archive-context', 'status': self.statuses.get(key, 'disabled')}])
         raise AssertionError(args)
+
+    def directory_link(self, alias, target):
+        """Windows junction, or a directory symlink on POSIX (same escape boundary)."""
+        import subprocess
+        if os.name == 'nt':
+            process = subprocess.run(['cmd.exe', '/c', 'mklink', '/J', str(alias), str(target)], capture_output=True)
+            if process.returncode:
+                self.skipTest('Windows junction unavailable')
+        else:
+            alias.symlink_to(target, target_is_directory=True)
+
+    @staticmethod
+    def remove_link(alias):
+        alias.rmdir() if os.name == 'nt' else alias.unlink()
 
     def install(self, **kwargs):
         return self.installer.setup(self.vault, 'Notes/Archive', home=self.home,
@@ -324,13 +339,11 @@ class InstallerTests(unittest.TestCase):
     def test_install_rejects_directory_junction_outside_home(self):
         import subprocess
         plugin = self.home / 'plugins'
-        process = subprocess.run(['cmd.exe', '/c', 'mklink', '/J', str(plugin), str(self.vault)], capture_output=True)
-        if process.returncode:
-            self.skipTest('Windows junction unavailable')
+        self.directory_link(plugin, self.vault)
         with self.assertRaises(RuntimeError):
             self.install()
         self.assertFalse(self.vault.joinpath('hermes-archive-context/archive.py').exists())
-        plugin.rmdir()  # remove the test junction, never its target
+        self.remove_link(plugin)  # remove the test link, never its target
 
     def test_private_failure_log_contains_locations_not_exception_messages(self):
         try:
@@ -365,16 +378,14 @@ class InstallerTests(unittest.TestCase):
     def test_runtime_junction_is_rejected_before_writes(self):
         import subprocess
         runtime = self.home / 'archive-obsidian'
-        process = subprocess.run(['cmd.exe', '/c', 'mklink', '/J', str(runtime), str(self.vault)], capture_output=True)
-        if process.returncode:
-            self.skipTest('Windows junction unavailable')
+        self.directory_link(runtime, self.vault)
         try:
             with self.assertRaises(ValueError):
                 self.install()
             self.assertFalse((self.home / 'plugins').exists())
             self.assertFalse(self.vault.joinpath('config.json').exists())
         finally:
-            runtime.rmdir()
+            self.remove_link(runtime)
 
     def test_missing_hermes_configuration_prevents_partial_install(self):
         self.home.joinpath('config.yaml').unlink()
@@ -404,6 +415,7 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue((self.vault / 'Notes/Archive/60_Operations/.archive-state.json').is_file())
         self.assertEqual(self.vault.joinpath('human.md').read_bytes(), b'human-owned\n')
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows launcher resolution')
     def test_launcher_prefers_verified_native_executable_over_cmd(self):
         from unittest.mock import patch
         import subprocess
@@ -416,6 +428,45 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(self.installer.launcher(), str(exe.resolve()))
         self.assertEqual(run.call_args.args[0][0], str(exe.resolve()))
         self.assertNotIn('shell', run.call_args.kwargs)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX launcher resolution')
+    def test_posix_launcher_keeps_wrapper_path(self):
+        from unittest.mock import patch
+        import subprocess
+        wrapper = self.root / 'bin/hermes'
+        wrapper.parent.mkdir()
+        wrapper.write_text('#!/bin/sh\n')
+        with patch.object(self.installer.shutil, 'which', return_value=str(wrapper)), \
+                patch.object(self.installer.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'Hermes', '')):
+            self.assertEqual(self.installer.launcher(), str(wrapper))
+
+    def test_scheduler_is_detected_from_os_and_can_be_overridden(self):
+        resolve = self.installer.resolve_scheduler
+        self.assertEqual(resolve(None, 'win32'), 'windows')
+        self.assertEqual(resolve('auto', 'darwin'), 'launchd')
+        self.assertEqual(resolve('windows', 'darwin'), 'windows')
+        with self.assertRaises(OSError):
+            resolve('auto', 'linux')
+        with self.assertRaises(ValueError):
+            resolve('cron', 'darwin')
+
+    def test_setup_records_scheduler_and_passes_it_to_every_scheduler_call(self):
+        from unittest.mock import patch
+        kinds = []
+        def scheduler(mode, source, config, **kwargs):
+            kinds.append((mode, kwargs.get('kind')))
+            return {}
+        with patch.object(self.installer, 'scheduled', side_effect=scheduler):
+            cfg = self.installer.setup(self.vault, 'Notes/Archive', home=self.home, source=self.bundle,
+                                       cli=self.cli, collect=False, scheduler='launchd')
+        self.assertEqual(cfg['scheduler'], 'launchd')
+        self.assertEqual(kinds, [('Pause', 'launchd'), ('Register', 'launchd')])
+        saved = json.loads((self.home / 'archive-obsidian/config.json').read_text())
+        self.assertEqual(saved['scheduler'], 'launchd')
+
+    def test_no_schedule_setup_records_no_scheduler(self):
+        cfg = self.install()
+        self.assertNotIn('scheduler', cfg)
 
 
 if __name__ == '__main__':
